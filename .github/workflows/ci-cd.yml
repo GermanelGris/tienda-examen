@@ -1,0 +1,113 @@
+name: CI/CD Tienda Perritos
+
+# Se dispara en push a main y permite ejecución manual
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: us-east-1
+  ECR_BACKEND: tienda-perritos-backend
+  ECR_FRONTEND: tienda-perritos-frontend
+  ECS_CLUSTER: perritos-cluster
+  ECS_SERVICE: perritos-service
+
+jobs:
+  # ---------- 1) BUILD + TEST ----------
+  build-test:
+    name: Build y Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar dependencias del backend
+        working-directory: ./backend
+        run: npm install
+
+      - name: Ejecutar tests del backend
+        working-directory: ./backend
+        run: npm test
+
+      - name: Instalar dependencias del frontend
+        working-directory: ./frontend
+        run: npm install
+
+      - name: Build del frontend
+        working-directory: ./frontend
+        run: npm run build
+
+  # ---------- 2) PUSH DE IMÁGENES A ECR ----------
+  push-images:
+    name: Push de imágenes a ECR
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login en Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build y push del backend
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          # Etiquetamos con el SHA del commit (trazabilidad) y con latest
+          docker build -t $REGISTRY/$ECR_BACKEND:${{ github.sha }} -t $REGISTRY/$ECR_BACKEND:latest ./backend
+          docker push $REGISTRY/$ECR_BACKEND:${{ github.sha }}
+          docker push $REGISTRY/$ECR_BACKEND:latest
+
+      - name: Build y push del frontend
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build \
+            --build-arg VITE_API_URL=${{ secrets.VITE_API_URL }} \
+            -t $REGISTRY/$ECR_FRONTEND:${{ github.sha }} \
+            -t $REGISTRY/$ECR_FRONTEND:latest ./frontend
+          docker push $REGISTRY/$ECR_FRONTEND:${{ github.sha }}
+          docker push $REGISTRY/$ECR_FRONTEND:latest
+
+  # ---------- 3) DEPLOY A ECS ----------
+  deploy:
+    name: Deploy a ECS Fargate
+    needs: push-images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Forzar nuevo despliegue del servicio ECS
+        run: |
+          # Fuerza a ECS a tomar las imágenes :latest recién publicadas
+          aws ecs update-service \
+            --cluster $ECS_CLUSTER \
+            --service $ECS_SERVICE \
+            --force-new-deployment
+
+      - name: Esperar a que el servicio quede estable
+        run: |
+          aws ecs wait services-stable \
+            --cluster $ECS_CLUSTER \
+            --services $ECS_SERVICE
