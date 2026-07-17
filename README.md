@@ -109,5 +109,5 @@ tienda-perritos/
 
 ## 👥 Autores
 
-- (Nombre integrante 1)
-- (Nombre integrante 2)
+- Germán Maraboli
+- Camila Vera
