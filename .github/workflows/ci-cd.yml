@@ -11,7 +11,8 @@ env:
   ECR_BACKEND: tienda-perritos-backend
   ECR_FRONTEND: tienda-perritos-frontend
   ECS_CLUSTER: perritos-cluster
-  ECS_SERVICE: perritos-service
+  ECS_SERVICE_BACKEND: perritos-backend-service
+  ECS_SERVICE_FRONTEND: perritos-frontend-service
 
 jobs:
   # ---------- 1) BUILD + TEST ----------
@@ -98,16 +99,20 @@ jobs:
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Forzar nuevo despliegue del servicio ECS
+      - name: Forzar nuevo despliegue de los servicios ECS
         run: |
           # Fuerza a ECS a tomar las imágenes :latest recién publicadas
           aws ecs update-service \
             --cluster $ECS_CLUSTER \
-            --service $ECS_SERVICE \
+            --service $ECS_SERVICE_BACKEND \
+            --force-new-deployment
+          aws ecs update-service \
+            --cluster $ECS_CLUSTER \
+            --service $ECS_SERVICE_FRONTEND \
             --force-new-deployment
 
-      - name: Esperar a que el servicio quede estable
+      - name: Esperar a que los servicios queden estables
         run: |
           aws ecs wait services-stable \
             --cluster $ECS_CLUSTER \
-            --services $ECS_SERVICE
+            --services $ECS_SERVICE_BACKEND $ECS_SERVICE_FRONTEND

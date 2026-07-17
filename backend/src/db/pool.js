@@ -1,4 +1,6 @@
 const { Pool } = require("pg");
+const useSSL = process.env.DB_SSL === "true";
+
 
 // Toda la configuración viene de variables de entorno (buenas prácticas: nada hardcodeado)
 const pool = new Pool({
@@ -9,6 +11,8 @@ const pool = new Pool({
   database: process.env.DB_NAME || "perritos",
   max: 10,
   idleTimeoutMillis: 30000,
+  ssl: useSSL ? { rejectUnauthorized: false } : false,
+
 });
 
 pool.on("error", (err) => {
